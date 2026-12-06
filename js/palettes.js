@@ -353,6 +353,23 @@ export function mutationModeIsContinuous(mode) {
 }
 
 /**
+ * The legend label of the part of `mutation` that `mode` colours by: the whole
+ * mutation, its gene, a state, the state change or the site.  Matches the
+ * `entries[].label` values of buildMutationColourScale.  Returns null when the
+ * value is not a mutation.
+ */
+export function mutationPartLabel(mutation, mode = '') {
+  if (!mode) return mutation == null ? null : String(mutation);
+  const m = parseMutation(mutation);
+  if (!m) return null;
+  if (mode === 'mutation-gene')       return m.gene === '' ? '(no gene)' : m.gene;
+  if (mode === 'mutation-ancestral')  return m.from.toUpperCase();
+  if (mode === 'mutation-descendant') return m.to.toUpperCase();
+  if (mode === 'mutation-change')     return `${m.from.toUpperCase()}→${m.to.toUpperCase()}`;
+  return String(m.pos);
+}
+
+/**
  * Colour the distinct values of a mutation annotation.
  *
  * Depending on `mode` the palette is applied to the whole mutation, or to one

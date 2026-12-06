@@ -202,7 +202,7 @@ test('reroot still moves ordinary branch annotations unreversed', () => {
 });
 
 // ── Colouring ────────────────────────────────────────────────────────────────
-import { buildMutationColourScale, getCategoricalPalette, getSequentialPalette } from '../js/palettes.js';
+import { buildMutationColourScale, mutationPartLabel, getCategoricalPalette, getSequentialPalette } from '../js/palettes.js';
 
 const MUTS = ['A9T', 'A82V', 'GP:A9T', 'GP:C82T', 'NP:T5a'];
 
@@ -252,4 +252,16 @@ test('mutation colours: continuous site spans the sequential palette', () => {
   assert.equal(entries.length, 3);
   const rev = buildMutationColourScale(MUTS, 'mutation-site-continuous', undefined, true);
   assert.equal(rev.colours.get('NP:T5a'), rgb(stops[stops.length - 1]));
+});
+
+test('mutationPartLabel agrees with the legend entries of every colour mode', () => {
+  for (const mode of ['', 'mutation-gene', 'mutation-ancestral', 'mutation-descendant',
+                      'mutation-change', 'mutation-site', 'mutation-site-continuous']) {
+    const labels = new Set(buildMutationColourScale(MUTS, mode).entries.map(e => e.label));
+    for (const m of MUTS) assert.ok(labels.has(mutationPartLabel(m, mode)), `${mode} ${m}`);
+  }
+  assert.equal(mutationPartLabel('GP:C82T', 'mutation-change'), 'C→T');
+  assert.equal(mutationPartLabel('A9T', 'mutation-gene'), '(no gene)');
+  assert.equal(mutationPartLabel('NP:T5a', 'mutation-site'), '5');
+  assert.equal(mutationPartLabel('clade', 'mutation-site'), null);
 });
