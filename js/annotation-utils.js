@@ -65,7 +65,7 @@ export function getEffectiveAnnotationType(def) {
 /** True when an annotation should use categorical/ordinal palette behaviour. */
 export function isDiscreteAnnotationType(def) {
   const dt = getEffectiveAnnotationType(def);
-  return dt === 'categorical' || dt === 'ordinal';
+  return dt === 'categorical' || dt === 'ordinal' || dt === 'mutation';
 }
 
 /** True when an annotation or list element should use continuous palette behaviour. */
@@ -137,6 +137,143 @@ export function compareDateStrings(a, b) {
   const bYear = parseInt(b, 10);
   if (aYear !== bYear) return aYear - bYear;
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// ── Mutation utilities ────────────────────────────────────────────────────
+
+/**
+ * A mutation: optional `GENE:` prefix, ancestral state, site, descendant state
+ * — e.g. `A82V`, `GP:A82V`, `Q57*`, `A82-`.  States are a single letter, `*`
+ * (stop) or `-` (gap/deletion); matched case-insensitively.
+ */
+export const MUTATION_RE = /^(?:([^:\s,;|]+):)?([A-Za-z*-])(\d+)([A-Za-z*-])$/;
+
+/**
+ * Parse a mutation string.
+ * @param  {any} v
+ * @returns {{gene:string, from:string, pos:number, to:string}|null}
+ */
+export function parseMutation(v) {
+  if (typeof v !== 'string') return null;
+  const m = MUTATION_RE.exec(v.trim());
+  if (!m) return null;
+  return { gene: m[1] ?? '', from: m[2], pos: parseInt(m[3], 10), to: m[4] };
+}
+
+export function isMutationString(v) {
+  return typeof v === 'string' && MUTATION_RE.test(v.trim());
+}
+
+function _cmpStr(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+
+/**
+ * Comparator for mutation strings: gene (unprefixed first, then
+ * case-insensitive), site as an integer, ancestral state, descendant state.
+ * Values that are not mutations sort after those that are, alphabetically.
+ */
+export function compareMutations(a, b) {
+  const ma = parseMutation(a);
+  const mb = parseMutation(b);
+  if (!ma || !mb) {
+    if (ma) return -1;
+    if (mb) return 1;
+    return _cmpStr(String(a), String(b));
+  }
+  return _cmpStr(ma.gene.toUpperCase(), mb.gene.toUpperCase())
+      || (ma.pos - mb.pos)
+      || _cmpStr(ma.from.toUpperCase(), mb.from.toUpperCase())
+      || _cmpStr(ma.to.toUpperCase(), mb.to.toUpperCase())
+      || _cmpStr(String(a), String(b));
+}
+
+/**
+ * Reverse the direction of a mutation (`A82V` → `V82A`), keeping any gene
+ * prefix.  Arrays are mapped element-wise; anything that is not a mutation is
+ * returned unchanged.
+ */
+export function reverseMutation(v) {
+  if (Array.isArray(v)) return v.map(reverseMutation);
+  if (typeof v !== 'string') return v;
+  const m = MUTATION_RE.exec(v.trim());
+  if (!m) return v;
+  return `${m[1] != null ? m[1] + ':' : ''}${m[4]}${m[3]}${m[2]}`;
+}
+
+/**
+ * Split a delimited string of mutations (separated by `,` `;` `|` or
+ * whitespace) into its tokens.  Returns null unless there is at least one
+ * token and every token is a mutation.
+ * @param  {any} v
+ * @returns {string[]|null}
+ */
+export function splitMutationString(v) {
+  if (typeof v !== 'string') return null;
+  const tokens = v.split(/[\s,;|]+/).filter(t => t.length > 0);
+  if (tokens.length === 0 || !tokens.every(isMutationString)) return null;
+  return tokens;
+}
+
+/**
+ * Sort distinct annotation values in the order appropriate to their data type:
+ * mutation order for 'mutation', lexicographic otherwise.  Sorts in place and
+ * returns the array.
+ */
+export function sortAnnotationValues(values, dataType) {
+  return dataType === 'mutation' ? values.sort(compareMutations) : values.sort();
+}
+
+/**
+ * Rewrite delimited mutation strings as arrays, in place, for one annotation
+ * key.  Applies only when every non-missing value is an array of mutations or
+ * a string made up wholly of mutations, and at least one value is an array or
+ * holds more than one mutation; single mutations then become one-element
+ * arrays so the annotation is uniformly a list.
+ * @returns {boolean} true when the key holds (or now holds) mutation lists
+ */
+function _normaliseMutationLists(items, name) {
+  let multi = false;
+  let seen  = false;
+  const parsed = new Map();
+  for (const item of items) {
+    if (!Object.prototype.hasOwnProperty.call(item.annotations, name)) continue;
+    const v = item.annotations[name];
+    if (v === null || v === undefined || v === '?' || v === '') continue;
+    if (Array.isArray(v)) {
+      if (!v.every(isMutationString)) return false;
+      multi = true;
+      if (v.length > 0) seen = true;
+    } else {
+      const tokens = splitMutationString(v);
+      if (!tokens) return false;
+      if (tokens.length > 1) multi = true;
+      seen = true;
+      parsed.set(item, tokens);
+    }
+  }
+  if (!multi || !seen) return false;
+  for (const [item, tokens] of parsed) item.annotations[name] = tokens;
+  return true;
+}
+
+/**
+ * Recompute the distinct-value list of every mutation annotation in a schema
+ * from the items' current values.  Used after an operation that rewrites
+ * mutations (rerooting reverses them) without rebuilding the whole schema.
+ */
+export function refreshMutationValues(schema, items) {
+  if (!schema) return;
+  for (const [name, def] of schema) {
+    if (getEffectiveAnnotationType(def) !== 'mutation') continue;
+    const seen = new Set();
+    for (const item of items) {
+      const v = item.annotations?.[name];
+      if (v === null || v === undefined || v === '?') continue;
+      if (Array.isArray(v)) { for (const e of v) seen.add(String(e)); }
+      else seen.add(String(v));
+    }
+    def.values = [...seen].sort(compareMutations);
+    if (def.elementType?.dataType === 'mutation') def.elementType.values = def.values.slice();
+  }
 }
 
 // ── Annotation formatter ──────────────────────────────────────────────────
@@ -222,6 +359,12 @@ export function inferAnnotationType(values) {
     return { dataType: 'date', values: distinct, min: distinct[0], max: distinct[distinct.length - 1] };
   }
 
+  // ── Mutation (A82V, GP:A82V) ─────────────────────────────────────────────
+  if (values.length > 0 && values.every(isMutationString)) {
+    const distinct = [...new Set(values)].sort(compareMutations);
+    return { dataType: 'mutation', values: distinct };
+  }
+
   // ── Categorical (default for string / mixed) ─────────────────────────────
   const distinct = [...new Set(stringValues)].sort();
   return { dataType: 'categorical', values: distinct };
@@ -250,9 +393,16 @@ const BEAST_SUFFIXES = [
  *   real        – all values are non-integer numbers
  *   integer     – all values are integers
  *   date        – all values are ISO date strings (yyyy-mm[-dd]); sorted chronologically
+ *   mutation    – all values are mutations (A82V, GP:A82V); distinct values
+ *                 listed in gene / site / ancestral / descendant order and the
+ *                 annotation is flagged as a branch annotation
  *   categorical – values are strings (or a mix); distinct values listed
  *   ordinal     – not auto-detected; upgrade manually when order is known
  *   list        – values are arrays; elementType is inferred recursively
+ *
+ * Side effect: an annotation whose values are delimited strings of mutations
+ * (e.g. a CSV cell `A82V;T12I`) is rewritten in place on the items as arrays,
+ * so it is typed as a list of mutations.  The rewrite is idempotent.
  *
  * @param  {object[]}  items            – array of items with `.annotations` objects
  * @param  {object}    [opts]
@@ -275,6 +425,7 @@ export function buildAnnotationSchema(items, opts = {}) {
 
   const schema = new Map();
   for (const name of allKeys) {
+    _normaliseMutationLists(items, name);
     const values = [];
     let onTips  = false;
     let onNodes = false;
@@ -290,11 +441,10 @@ export function buildAnnotationSchema(items, opts = {}) {
     }
     if (values.length > 0) {
       const def = { name, onTips, onNodes, ...inferAnnotationType(values) };
-      if (def.dataType === 'list' &&
-          (def.elementType?.dataType === 'categorical' || def.elementType?.dataType === 'ordinal')) {
+      if (def.dataType === 'list' && isDiscreteAnnotationType(def)) {
         const distinct = [...new Set(values.flatMap(v => Array.isArray(v) ? v : [])
-          .map(v => String(v)))].sort();
-        def.values = distinct;
+          .map(v => String(v)))];
+        def.values = sortAnnotationValues(distinct, def.elementType.dataType);
       }
       if (def.dataType === 'list' && isNumericType(def.elementType?.dataType)) {
         def.min = def.elementType.min;
@@ -371,6 +521,10 @@ export function buildAnnotationSchema(items, opts = {}) {
       // Auto-flag well-known branch annotations (user can override in curator).
       const lowerName = name.toLowerCase();
       if ([...branchAnnotations].some(k => k.toLowerCase() === lowerName)) {
+        def.isBranchAnnotation = true;
+      }
+      // Mutations always describe the branch above the node they are stored on.
+      if (getEffectiveAnnotationType(def) === 'mutation') {
         def.isBranchAnnotation = true;
       }
 

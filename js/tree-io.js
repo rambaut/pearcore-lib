@@ -5,6 +5,8 @@
 import { extractNewick, parseNewickTree, walkTree, valuePreview } from './tree-graph.js';
 export { parseDelimited } from './annotation-utils.js';
 
+const _ANNOTATION_PUNCT = new Set([',', '}', ']', '{', '=', ':', '[&']);
+
 function _parseAnnotationValueToken(tokens, startIdx) {
   const tok = tokens[startIdx];
   if (tok == null) throw new Error('Unexpected end of annotation block');
@@ -27,9 +29,20 @@ function _parseAnnotationValueToken(tokens, startIdx) {
   let t = tok;
   if (t.startsWith('"') || t.startsWith("'")) t = t.slice(1);
   if (t.endsWith('"')   || t.endsWith("'"))   t = t.slice(0, -1);
-  if (t === '?' || t === '') return { value: null, nextIdx: startIdx + 1 };
+  // The tokenizer splits on ':' (the Newick branch-length separator), which
+  // breaks an unquoted value such as GP:A82V apart.  Inside an annotation a
+  // ':' can only be part of the value, so rejoin it.
+  let nextIdx = startIdx + 1;
+  if (t === tok) {
+    while (tokens[nextIdx] === ':' && tokens[nextIdx + 1] != null &&
+           !_ANNOTATION_PUNCT.has(tokens[nextIdx + 1])) {
+      t += ':' + tokens[nextIdx + 1];
+      nextIdx += 2;
+    }
+  }
+  if (t === '?' || t === '') return { value: null, nextIdx };
   const num = Number(t);
-  return { value: !isNaN(num) ? num : t, nextIdx: startIdx + 1 };
+  return { value: !isNaN(num) ? num : t, nextIdx };
 }
 
 export function parseNewick(newickString, tipNameMap = null) {

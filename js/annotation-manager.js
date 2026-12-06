@@ -5,7 +5,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { makeAnnotationFormatter, buildAnnotationSchema, isNumericType, isNumericAnnotationToken, coerceNumericAnnotationValues,
-         getEffectiveAnnotationType, isDiscreteAnnotationType } from './annotation-utils.js';
+         getEffectiveAnnotationType, isDiscreteAnnotationType,
+         isMutationString, sortAnnotationValues } from './annotation-utils.js';
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES,
          DEFAULT_CATEGORICAL_PALETTE, DEFAULT_SEQUENTIAL_PALETTE,
          allCategoricalPalettes, allSequentialPalettes } from './palettes.js';
@@ -171,7 +172,7 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
         obsCell = `<span style="font-family:monospace">${esc(def.min)}</span>
                    <span style="color:var(--pt-text-muted);padding:0 3px">…</span>
                    <span style="font-family:monospace">${esc(def.max)}</span>`;
-      } else if (type === 'categorical' && def.values) {
+      } else if ((type === 'categorical' || type === 'mutation') && def.values) {
         obsCell = `<span style="color:var(--pt-text-subdued)">${def.values.length} values</span>`;
       } else {
         obsCell = '<span style="color:var(--pt-text-muted)">—</span>';
@@ -469,6 +470,12 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
     } else if (def.dataType === 'list') {
       const elementLabel = effectiveType.charAt(0).toUpperCase() + effectiveType.slice(1);
       html += `<option value="list" selected>List(${elementLabel})</option>`;
+    } else if (def.dataType === 'mutation' ||
+               (def.dataType === 'categorical' && def.values?.length && def.values.every(isMutationString))) {
+      // Mutations can be demoted to plain categorical, and back again.
+      const selMut = currentType === 'mutation' ? ' selected' : '';
+      html += `<option value="mutation"${selMut}>Mutation — ordered by site</option>`
+            + `<option value="categorical"${selCat}>Categorical</option>`;
     } else {
       html += `<option value="${esc(def.dataType)}" selected>${esc(def.dataType)}</option>`;
     }
@@ -479,8 +486,8 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
     html += `</div>`;
 
     // Categorical values preview
-    if (currentType === 'categorical' && def.values?.length) {
-      const vals = def.values;
+    if ((currentType === 'categorical' || currentType === 'mutation') && def.values?.length) {
+      const vals = sortAnnotationValues(def.values.slice(), currentType);
       let preview;
       if (vals.length <= 4) {
         preview = vals.map(v => `<span class="ca-mono" style="margin-right:6px">${esc(v)}</span>`).join('');
@@ -617,7 +624,14 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
         }
       }
 
-      _mutPending(name, { dataType: nextType });
+      // Mutations are branch annotations; plain categories are not.  Keep the
+      // flag in step with the type (the checkbox can still override it).
+      const prevType = _pending.get(name)?.dataType ?? def.dataType;
+      if (nextType === 'mutation' || prevType === 'mutation') {
+        _mutPending(name, { dataType: nextType, isBranchAnnotation: nextType === 'mutation' });
+      } else {
+        _mutPending(name, { dataType: nextType });
+      }
       _rerender(name);
     });
 
@@ -928,13 +942,13 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
       // 1. Type change
       const targetType = p.dataType ?? def.dataType;
       if (p.dataType && p.dataType !== def.dataType) {
-        if (p.dataType === 'categorical') {
-          const distinct = [...new Set(
+        if (p.dataType === 'categorical' || p.dataType === 'mutation') {
+          const distinct = sortAnnotationValues([...new Set(
             nodes
               .filter(n => n.annotations?.[name] != null)
               .map(n => String(n.annotations[name]))
-          )].sort();
-          def.dataType = 'categorical';
+          )], p.dataType);
+          def.dataType = p.dataType;
           def.values   = distinct;
           delete def.min; delete def.max;
           delete def.observedMin; delete def.observedMax;

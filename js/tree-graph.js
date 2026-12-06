@@ -10,6 +10,10 @@ import {
   makeAnnotationFormatter,
   inferAnnotationType,
   buildAnnotationSchema as _buildAnnotationSchemaCore,
+  getEffectiveAnnotationType,
+  reverseMutation,
+  compareMutations,
+  refreshMutationValues,
 } from './annotation-utils.js';
 
 // Re-export so existing consumers of phylograph.js continue to work.
@@ -63,11 +67,12 @@ export function buildAnnotationSchema(nodes) {
 //
 // AnnotationDef {
 //   name:        string
-//   dataType:    'real' | 'integer' | 'proportion' | 'percentage' | 'ordinal' | 'categorical' | 'date' | 'list'
+//   dataType:    'real' | 'integer' | 'proportion' | 'percentage' | 'ordinal' | 'categorical' | 'mutation' | 'date' | 'list'
 //   min?:        number|string – real/integer: observed min; date: earliest ISO string
 //   max?:        number|string – real/integer: observed max; date: latest ISO string
-//   values?:     string[]    – categorical / ordinal / date: observed distinct values
-//                              (for ordinal and date the array is in meaningful order)
+//   values?:     string[]    – categorical / ordinal / mutation / date: observed distinct values
+//                              (for ordinal, mutation and date the array is in meaningful order;
+//                              mutations sort by gene, site, ancestral then descendant state)
 //   elementType?: AnnotationDef  – list: recursive type description of list elements
 //   isBranchAnnotation?: boolean  – true when the annotation is stored on the
 //                              descendant node but semantically describes the
@@ -150,6 +155,12 @@ function swapToFront(node, neighborIdx) {
  *     its new parent (toward newB) swapped into adjacents[0].
  *   • All edge lengths are unchanged (stored symmetrically in both nodes).
  */
+/** Normalise a mutation annotation value (scalar, array or missing) to an array. */
+function _mutationList(v) {
+  if (v === undefined || v === null || v === '?' || v === '') return [];
+  return Array.isArray(v) ? v : [v];
+}
+
 export function rerootOnGraph(graph, childOrigId, distFromParent) {
   const { nodes, root, origIdToIdx } = graph;
 
@@ -189,6 +200,10 @@ export function rerootOnGraph(graph, childOrigId, distFromParent) {
   //               keeps its original meaning without any transfer.
   //
   // The newB node is NOT in the path, so its annotation is unaffected.
+  //
+  // Mutation annotations differ in two ways (see below): values moved along the
+  // path are reversed, and path[last]'s value is merged into otherRootAdj
+  // instead of being discarded.
   const schema = graph.annotationSchema;
   if (schema) {
     const branchKeys = [];
@@ -196,10 +211,21 @@ export function rerootOnGraph(graph, childOrigId, distFromParent) {
       if (def.isBranchAnnotation) branchKeys.push(k);
     }
     if (branchKeys.length > 0) {
+      // The old root-adjacent node that is NOT on the path.  After rerooting it
+      // is the child end of the single branch formed by joining the two old
+      // root branches.
+      const otherRootAdj = path[path.length - 1] === root.nodeA ? root.nodeB : root.nodeA;
+      let mutationsChanged = false;
       for (const k of branchKeys) {
         // Read all source values BEFORE any write.
         const oldVals = path.map(idx => nodes[idx].annotations[k]);
         const last    = path.length - 1;
+        const def     = schema.get(k);
+        const isMutation = getEffectiveAnnotationType(def) === 'mutation';
+
+        // Rerooting within the current root branch reverses nothing: both
+        // root-adjacent nodes keep describing their own half of that branch.
+        if (isMutation && otherRootAdj === newBIdx) continue;
 
         // Pass 1: erase the annotation from every path node.  We must do this
         // before writing so that later nodes in the path start from a clean
@@ -214,13 +240,44 @@ export function rerootOnGraph(graph, childOrigId, distFromParent) {
         // which is no longer meaningful.  otherRootAdj is NOT written — its
         // parent pointer (adjacents[0] = path[last]) is unchanged by rerooting
         // so its own branch annotation retains its original meaning.
+        // Mutations are directional, so a mutation on a reversed branch is
+        // itself reversed (A82V → V82A).
         for (let i = 0; i < last; i++) {
           if (oldVals[i] !== undefined) {
-            nodes[path[i + 1]].annotations[k] = oldVals[i];
+            nodes[path[i + 1]].annotations[k] = isMutation ? reverseMutation(oldVals[i]) : oldVals[i];
           }
           // If oldVals[i] was undefined we already deleted, so nothing to do.
         }
+
+        // Mutations on the old root branch are not discarded.  path[last]'s
+        // half of it is now traversed in the opposite direction and has been
+        // joined to otherRootAdj's half, so the reversed mutations are added to
+        // those already on otherRootAdj.
+        if (isMutation) {
+          mutationsChanged = true;
+          const moved = _mutationList(reverseMutation(oldVals[last]));
+          if (moved.length > 0) {
+            const otherAnn = nodes[otherRootAdj].annotations;
+            const own      = _mutationList(otherAnn[k]);
+            if (def.dataType === 'list') {
+              otherAnn[k] = [...new Set([...own, ...moved])].sort(compareMutations);
+            } else if (own.length === 0) {
+              otherAnn[k] = moved[0];
+            } else {
+              // A single-valued annotation cannot hold both: promote the
+              // whole annotation to a list of mutations.
+              for (const n of nodes) {
+                const v = n.annotations[k];
+                if (v !== undefined && v !== null && v !== '?' && !Array.isArray(v)) n.annotations[k] = [v];
+              }
+              otherAnn[k] = [...new Set([...own, ...moved])].sort(compareMutations);
+              def.dataType    = 'list';
+              def.elementType = { dataType: 'mutation', values: [] };
+            }
+          }
+        }
       }
+      if (mutationsChanged) refreshMutationValues(schema, nodes);
     }
   }
 
