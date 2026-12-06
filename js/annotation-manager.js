@@ -4,7 +4,8 @@
 // `.annotations` and `.name` properties plus an `isTip` classifier.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { makeAnnotationFormatter, buildAnnotationSchema, isNumericType, isNumericAnnotationToken, coerceNumericAnnotationValues } from './annotation-utils.js';
+import { makeAnnotationFormatter, buildAnnotationSchema, isNumericType, isNumericAnnotationToken, coerceNumericAnnotationValues,
+         getEffectiveAnnotationType, isDiscreteAnnotationType } from './annotation-utils.js';
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES,
          DEFAULT_CATEGORICAL_PALETTE, DEFAULT_SEQUENTIAL_PALETTE,
          allCategoricalPalettes, allSequentialPalettes } from './palettes.js';
@@ -389,7 +390,7 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
     // Built-in computed stats: show a read-only summary and palette picker only.
     if (def.builtin) {
       const displayName = esc(def.label ?? name);
-      const isCat    = def.dataType === 'categorical' || def.dataType === 'ordinal';
+      const isCat    = isDiscreteAnnotationType(def);
       const palettes = isCat ? allCategoricalPalettes() : allSequentialPalettes();
       const defPal   = isCat ? DEFAULT_CATEGORICAL_PALETTE : DEFAULT_SEQUENTIAL_PALETTE;
       const stored   = _pendingPalettes.get(name) ?? (getAnnotationPalette ? getAnnotationPalette(name) : null) ?? defPal;
@@ -412,7 +413,8 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
 
     const p           = _pending.get(name) ?? {};
     const currentType = p.dataType ?? def.dataType;
-    const isNumeric   = isNumericType(currentType);
+    const effectiveType = def.dataType === 'list' ? getEffectiveAnnotationType(def) : currentType;
+    const isNumeric   = isNumericType(effectiveType);
     const isDate      = currentType === 'date';
     const isBranchAnnot = p.isBranchAnnotation !== undefined
       ? p.isBranchAnnotation
@@ -454,7 +456,7 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
           + `<div class="ca-row"><label class="ca-row-lbl">Type</label>`
           + `<select id="cd-type" class="ca-sel">`;
 
-    if (isNumericType(def.dataType)) {
+    if (isNumericType(effectiveType)) {
       html += `<option value="integer"${selInt}>Integer — discrete</option>`
             + `<option value="real"${selReal}>Real — continuous</option>`
             + `<option value="proportion"${selProp}>Proportion [0–1] — fixed bounds</option>`
@@ -464,6 +466,9 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
       html += `<option value="date"${selDate}>Date</option>`
             + `<option value="categorical"${selCat}>Categorical</option>`
             + `<option value="integer"${selInt}>Integer — discrete</option>`;
+    } else if (def.dataType === 'list') {
+      const elementLabel = effectiveType.charAt(0).toUpperCase() + effectiveType.slice(1);
+      html += `<option value="list" selected>List(${elementLabel})</option>`;
     } else {
       html += `<option value="${esc(def.dataType)}" selected>${esc(def.dataType)}</option>`;
     }

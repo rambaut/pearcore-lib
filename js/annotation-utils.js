@@ -56,6 +56,24 @@ export function isNumericType(dt) {
   return dt === 'real' || dt === 'integer' || dt === 'proportion' || dt === 'percentage';
 }
 
+/** Return the effective annotation type used for palette and legend selection. */
+export function getEffectiveAnnotationType(def) {
+  if (def?.dataType === 'list') return def.elementType?.dataType ?? 'list';
+  return def?.dataType ?? 'unknown';
+}
+
+/** True when an annotation should use categorical/ordinal palette behaviour. */
+export function isDiscreteAnnotationType(def) {
+  const dt = getEffectiveAnnotationType(def);
+  return dt === 'categorical' || dt === 'ordinal';
+}
+
+/** True when an annotation or list element should use continuous palette behaviour. */
+export function isContinuousAnnotationType(def) {
+  const dt = getEffectiveAnnotationType(def);
+  return isNumericType(dt) || dt === 'date';
+}
+
 /**
  * Return true only when a value is a single numeric token, not a mixed string.
  * This intentionally rejects strings like '123/456' or '12,345', even though
@@ -272,6 +290,18 @@ export function buildAnnotationSchema(items, opts = {}) {
     }
     if (values.length > 0) {
       const def = { name, onTips, onNodes, ...inferAnnotationType(values) };
+      if (def.dataType === 'list' &&
+          (def.elementType?.dataType === 'categorical' || def.elementType?.dataType === 'ordinal')) {
+        const distinct = [...new Set(values.flatMap(v => Array.isArray(v) ? v : [])
+          .map(v => String(v)))].sort();
+        def.values = distinct;
+      }
+      if (def.dataType === 'list' && isNumericType(def.elementType?.dataType)) {
+        def.min = def.elementType.min;
+        def.max = def.elementType.max;
+        def.observedMin = def.elementType.observedMin;
+        def.observedMax = def.elementType.observedMax;
+      }
 
       // Summarize KDE-like curve annotations (array of [x,y] points) so UI tables
       // can show compact metadata instead of raw arrays.
