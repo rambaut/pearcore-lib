@@ -2,6 +2,8 @@
 // annotation colouring across the tree renderer, legend renderer, and SVG export.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { parseMutation } from './annotation-utils.js';
+
 /**
  * Colour used for nodes / tips whose annotation value is absent or unknown
  * (null, undefined, empty string, or the conventional '?' missing-data marker).
@@ -327,4 +329,87 @@ export function lerpSequential(t, stops) {
   const g = Math.round(loC.g + lt * (hiC.g - loC.g));
   const b = Math.round(loC.b + lt * (hiC.b - loC.b));
   return `rgb(${r},${g},${b})`;
+}
+
+// ── Mutation colouring ────────────────────────────────────────────────────
+
+/**
+ * The ways a palette can be applied to a mutation annotation.  The chosen mode
+ * is stored per annotation alongside the numeric scale modes ('' = default).
+ */
+export const MUTATION_COLOUR_MODES = [
+  { value: '',                         label: 'Whole mutation' },
+  { value: 'mutation-gene',            label: 'Gene' },
+  { value: 'mutation-ancestral',       label: 'Ancestral state' },
+  { value: 'mutation-descendant',      label: 'Descendant state' },
+  { value: 'mutation-change',          label: 'State change (ancestral → descendant)' },
+  { value: 'mutation-site',            label: 'Site (discrete)' },
+  { value: 'mutation-site-continuous', label: 'Site (continuous)' },
+];
+
+/** True when a mutation colour mode takes a sequential rather than a categorical palette. */
+export function mutationModeIsContinuous(mode) {
+  return mode === 'mutation-site-continuous';
+}
+
+/**
+ * Colour the distinct values of a mutation annotation.
+ *
+ * Depending on `mode` the palette is applied to the whole mutation, or to one
+ * part of it — gene, ancestral state, descendant state, the observed
+ * ancestral→descendant state changes, or site — so that every
+ * mutation sharing that part shares a colour.  Sites can be treated as ordered
+ * categories or placed on a sequential palette by position.
+ *
+ * @param {string[]} values        distinct mutation strings, in display order
+ * @param {string}   [mode]        one of MUTATION_COLOUR_MODES' values
+ * @param {string}   [paletteName] categorical palette, or sequential for the continuous mode
+ * @param {boolean}  [reverse]     apply the palette in reverse
+ * @returns {{colours: Map<string,string>, entries: {label:string, colour:string}[]}}
+ *          `colours` maps each mutation to its colour; `entries` are the legend
+ *          rows (one per mutation, or one per distinct part).
+ */
+export function buildMutationColourScale(values, mode = '', paletteName, reverse = false) {
+  const colours = new Map();
+  const vals = values || [];
+
+  if (!mode) {
+    const base    = getCategoricalPalette(paletteName);
+    const palette = reverse ? [...base].reverse() : base;
+    vals.forEach((v, i) => colours.set(v, palette[i % palette.length]));
+    return { colours, entries: vals.map(v => ({ label: String(v), colour: colours.get(v) })) };
+  }
+
+  // The part of each mutation that the palette is applied to.
+  const partOf = new Map();
+  for (const v of vals) {
+    const m = parseMutation(v);
+    if (!m) continue;
+    partOf.set(v, mode === 'mutation-gene'       ? m.gene
+                : mode === 'mutation-ancestral'  ? m.from.toUpperCase()
+                : mode === 'mutation-descendant' ? m.to.toUpperCase()
+                : mode === 'mutation-change'     ? `${m.from.toUpperCase()}→${m.to.toUpperCase()}`
+                : m.pos);
+  }
+  const bySite = mode === 'mutation-site' || mode === 'mutation-site-continuous';
+  const parts = [...new Set(partOf.values())]
+    .sort(bySite ? (a, b) => a - b : (a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const labelOf = part => (mode === 'mutation-gene' && part === '') ? '(no gene)' : String(part);
+
+  const partColour = new Map();
+  if (mutationModeIsContinuous(mode)) {
+    const base  = getSequentialPalette(paletteName);
+    const stops = reverse ? [...base].reverse() : base;
+    const min = parts[0], max = parts[parts.length - 1];
+    for (const part of parts) {
+      partColour.set(part, lerpSequential(max > min ? (part - min) / (max - min) : 0.5, stops));
+    }
+  } else {
+    const base    = getCategoricalPalette(paletteName);
+    const palette = reverse ? [...base].reverse() : base;
+    parts.forEach((part, i) => partColour.set(part, palette[i % palette.length]));
+  }
+
+  for (const [v, part] of partOf) colours.set(v, partColour.get(part));
+  return { colours, entries: parts.map(part => ({ label: labelOf(part), colour: partColour.get(part) })) };
 }

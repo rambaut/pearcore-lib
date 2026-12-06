@@ -200,3 +200,56 @@ test('reroot still moves ordinary branch annotations unreversed', () => {
   rerootOnGraph(graph, A.origId, 0.5);
   assert.equal(ABE.annotations.support, 90);
 });
+
+// ── Colouring ────────────────────────────────────────────────────────────────
+import { buildMutationColourScale, getCategoricalPalette, getSequentialPalette } from '../js/palettes.js';
+
+const MUTS = ['A9T', 'A82V', 'GP:A9T', 'GP:C82T', 'NP:T5a'];
+
+test('mutation colours: whole mutation gives one colour and legend row each', () => {
+  const pal = getCategoricalPalette();
+  const { colours, entries } = buildMutationColourScale(MUTS, '');
+  assert.equal(colours.get('A9T'), pal[0]);
+  assert.equal(colours.get('A82V'), pal[1]);
+  assert.deepEqual(entries.map(e => e.label), MUTS);
+  const rev = buildMutationColourScale(MUTS, '', undefined, true);
+  assert.equal(rev.colours.get('A9T'), pal[pal.length - 1]);
+});
+
+test('mutation colours: by gene, ancestral, descendant and site', () => {
+  const pal = getCategoricalPalette();
+  const gene = buildMutationColourScale(MUTS, 'mutation-gene');
+  assert.deepEqual(gene.entries.map(e => e.label), ['(no gene)', 'GP', 'NP']);
+  assert.equal(gene.colours.get('A9T'), gene.colours.get('A82V'));
+  assert.equal(gene.colours.get('GP:A9T'), pal[1]);
+  assert.notEqual(gene.colours.get('A9T'), gene.colours.get('GP:A9T'));
+
+  const anc = buildMutationColourScale(MUTS, 'mutation-ancestral');
+  assert.deepEqual(anc.entries.map(e => e.label), ['A', 'C', 'T']);
+  assert.equal(anc.colours.get('A9T'), anc.colours.get('GP:A9T'));
+
+  const desc = buildMutationColourScale(MUTS, 'mutation-descendant');
+  assert.deepEqual(desc.entries.map(e => e.label), ['A', 'T', 'V']);   // 'a' folded to 'A'
+  assert.equal(desc.colours.get('A9T'), desc.colours.get('GP:C82T'));
+
+  const change = buildMutationColourScale(MUTS, 'mutation-change');
+  assert.deepEqual(change.entries.map(e => e.label), ['A→T', 'A→V', 'C→T', 'T→A']);  // observed pairs only
+  assert.equal(change.colours.get('A9T'), change.colours.get('GP:A9T'));
+  assert.notEqual(change.colours.get('A9T'), change.colours.get('A82V'));
+
+  const site = buildMutationColourScale(MUTS, 'mutation-site');
+  assert.deepEqual(site.entries.map(e => e.label), ['5', '9', '82']);  // numeric order
+  assert.equal(site.colours.get('A82V'), site.colours.get('GP:C82T'));
+  assert.equal(site.colours.get('NP:T5a'), pal[0]);
+});
+
+test('mutation colours: continuous site spans the sequential palette', () => {
+  const stops = getSequentialPalette();
+  const { colours, entries } = buildMutationColourScale(MUTS, 'mutation-site-continuous');
+  const rgb = hex => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16},${(n >> 8) & 255},${n & 255})`; };
+  assert.equal(colours.get('NP:T5a'), rgb(stops[0]));
+  assert.equal(colours.get('A82V'), rgb(stops[stops.length - 1]));
+  assert.equal(entries.length, 3);
+  const rev = buildMutationColourScale(MUTS, 'mutation-site-continuous', undefined, true);
+  assert.equal(rev.colours.get('NP:T5a'), rgb(stops[stops.length - 1]));
+});
