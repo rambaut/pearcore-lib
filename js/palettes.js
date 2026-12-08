@@ -345,21 +345,35 @@ export const MUTATION_COLOUR_MODES = [
   { value: 'mutation-change',          label: 'State change (ancestral → descendant)' },
   { value: 'mutation-site',            label: 'Site (discrete)' },
   { value: 'mutation-site-continuous', label: 'Site (continuous)' },
+  { value: 'mutation-count',            label: 'Occurrences (discrete)' },
+  { value: 'mutation-count-continuous', label: 'Occurrences (continuous)' },
 ];
+
+/** True when a mutation colour mode colours by how often the mutation occurs in the tree. */
+export function mutationModeIsCount(mode) {
+  return mode === 'mutation-count' || mode === 'mutation-count-continuous';
+}
 
 /** True when a mutation colour mode takes a sequential rather than a categorical palette. */
 export function mutationModeIsContinuous(mode) {
-  return mode === 'mutation-site-continuous';
+  return mode === 'mutation-site-continuous' || mode === 'mutation-count-continuous';
 }
+
+/** Legend label for a number of occurrences. */
+function _countLabel(n) { return `${n}×`; }
 
 /**
  * The legend label of the part of `mutation` that `mode` colours by: the whole
- * mutation, its gene, a state, the state change or the site.  Matches the
+ * mutation, its gene, a state, the state change, the site, or the number of
+ * times it occurs (`counts`, the annotation's `valueCounts`).  Matches the
  * `entries[].label` values of buildMutationColourScale.  Returns null when the
  * value is not a mutation.
  */
-export function mutationPartLabel(mutation, mode = '') {
+export function mutationPartLabel(mutation, mode = '', counts = null) {
   if (!mode) return mutation == null ? null : String(mutation);
+  if (mutationModeIsCount(mode)) {
+    return mutation == null ? null : _countLabel(counts?.get(String(mutation)) ?? 0);
+  }
   const m = parseMutation(mutation);
   if (!m) return null;
   if (mode === 'mutation-gene')       return m.gene === '' ? '(no gene)' : m.gene;
@@ -376,17 +390,21 @@ export function mutationPartLabel(mutation, mode = '') {
  * part of it — gene, ancestral state, descendant state, the observed
  * ancestral→descendant state changes, or site — so that every
  * mutation sharing that part shares a colour.  Sites can be treated as ordered
- * categories or placed on a sequential palette by position.
+ * categories or placed on a sequential palette by position.  It can also be
+ * applied to the number of times each mutation occurs in the tree, again as
+ * ordered categories or on a sequential palette.
  *
  * @param {string[]} values        distinct mutation strings, in display order
  * @param {string}   [mode]        one of MUTATION_COLOUR_MODES' values
  * @param {string}   [paletteName] categorical palette, or sequential for the continuous mode
  * @param {boolean}  [reverse]     apply the palette in reverse
+ * @param {Map<string,number>} [counts]  occurrences of each mutation (the
+ *                                 annotation's `valueCounts`), for the count modes
  * @returns {{colours: Map<string,string>, entries: {label:string, colour:string}[]}}
  *          `colours` maps each mutation to its colour; `entries` are the legend
  *          rows (one per mutation, or one per distinct part).
  */
-export function buildMutationColourScale(values, mode = '', paletteName, reverse = false) {
+export function buildMutationColourScale(values, mode = '', paletteName, reverse = false, counts = null) {
   const colours = new Map();
   const vals = values || [];
 
@@ -398,8 +416,10 @@ export function buildMutationColourScale(values, mode = '', paletteName, reverse
   }
 
   // The part of each mutation that the palette is applied to.
+  const byCount = mutationModeIsCount(mode);
   const partOf = new Map();
   for (const v of vals) {
+    if (byCount) { partOf.set(v, counts?.get(String(v)) ?? 0); continue; }
     const m = parseMutation(v);
     if (!m) continue;
     partOf.set(v, mode === 'mutation-gene'       ? m.gene
@@ -408,10 +428,11 @@ export function buildMutationColourScale(values, mode = '', paletteName, reverse
                 : mode === 'mutation-change'     ? `${m.from.toUpperCase()}→${m.to.toUpperCase()}`
                 : m.pos);
   }
-  const bySite = mode === 'mutation-site' || mode === 'mutation-site-continuous';
+  const numeric = byCount || mode === 'mutation-site' || mode === 'mutation-site-continuous';
   const parts = [...new Set(partOf.values())]
-    .sort(bySite ? (a, b) => a - b : (a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const labelOf = part => (mode === 'mutation-gene' && part === '') ? '(no gene)' : String(part);
+    .sort(numeric ? (a, b) => a - b : (a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const labelOf = part => byCount ? _countLabel(part)
+    : (mode === 'mutation-gene' && part === '') ? '(no gene)' : String(part);
 
   const partColour = new Map();
   if (mutationModeIsContinuous(mode)) {

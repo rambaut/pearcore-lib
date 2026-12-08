@@ -4,7 +4,7 @@
 // `.annotations` and `.name` properties plus an `isTip` classifier.
 // ─────────────────────────────────────────────────────────────────────────────
 
-import { makeAnnotationFormatter, buildAnnotationSchema, isNumericType, isNumericAnnotationToken, coerceNumericAnnotationValues,
+import { makeAnnotationFormatter, buildAnnotationSchema, countMutationValues, isNumericType, isNumericAnnotationToken, coerceNumericAnnotationValues,
          getEffectiveAnnotationType, isDiscreteAnnotationType,
          isMutationString, sortAnnotationValues } from './annotation-utils.js';
 import { CATEGORICAL_PALETTES, SEQUENTIAL_PALETTES,
@@ -950,6 +950,8 @@ export function createAnnotCurator({ getGraph, onApply, isTip, onTableColumnsCha
           )], p.dataType);
           def.dataType = p.dataType;
           def.values   = distinct;
+          if (p.dataType === 'mutation') def.valueCounts = countMutationValues(nodes, name);
+          else delete def.valueCounts;
           delete def.min; delete def.max;
           delete def.observedMin; delete def.observedMax;
           delete def.observedRange; delete def.fmt; delete def.fmtValue;

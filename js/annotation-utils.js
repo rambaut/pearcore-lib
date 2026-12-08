@@ -256,6 +256,24 @@ function _normaliseMutationLists(items, name) {
 }
 
 /**
+ * How many times each mutation of annotation `name` occurs across `items`
+ * (one per branch it is on).
+ * @returns {Map<string, number>}
+ */
+export function countMutationValues(items, name) {
+  const counts = new Map();
+  for (const item of items) {
+    const v = item.annotations?.[name];
+    if (v === null || v === undefined || v === '?' || v === '') continue;
+    for (const e of (Array.isArray(v) ? v : [v])) {
+      const k = String(e);
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+/**
  * Recompute the distinct-value list of every mutation annotation in a schema
  * from the items' current values.  Used after an operation that rewrites
  * mutations (rerooting reverses them) without rebuilding the whole schema.
@@ -272,6 +290,7 @@ export function refreshMutationValues(schema, items) {
       else seen.add(String(v));
     }
     def.values = [...seen].sort(compareMutations);
+    def.valueCounts = countMutationValues(items, name);
     if (def.elementType?.dataType === 'mutation') def.elementType.values = def.values.slice();
   }
 }
@@ -526,6 +545,8 @@ export function buildAnnotationSchema(items, opts = {}) {
       // Mutations always describe the branch above the node they are stored on.
       if (getEffectiveAnnotationType(def) === 'mutation') {
         def.isBranchAnnotation = true;
+        // Occurrences of each mutation in the tree (for colouring by count).
+        def.valueCounts = countMutationValues(items, name);
       }
 
       // The annotation key 'date' should always be promoted to dataType 'date'
