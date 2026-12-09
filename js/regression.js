@@ -7,11 +7,11 @@
 //   optimalRootPosition(bSide, pSide, L, opts)   — optimal split point on a branch
 //
 // These are pure numerical functions with no DOM or tree dependencies.
-// rttrenderer.js and rttchart.js import from here; phylograph.js delegates
+// rtt-renderer.js and rtt-chart.js import from here; tree-graph.js delegates
 // TreeCalibration.computeOLS() here so callers can use either path.
 //
 // optimalRootPosition() implements the same mathematics as _evalBranch() in
-// phylograph.js.  _evalBranch() achieves O(1) per branch by reusing pre-computed
+// tree-graph.js.  _evalBranch() achieves O(1) per branch by reusing pre-computed
 // DFS aggregate sums built in _buildRootOptState(); optimalRootPosition()
 // derives those same aggregates directly from the raw tip arrays (O(n) per call)
 // and is intended for correctness verification, single-branch optimisation, and
@@ -155,7 +155,7 @@ export function ciHalfWidth(x, reg, alpha = 0.05) {
  *   t  – tip date in decimal years; required only in heterochronous mode
  *
  * This function derives the aggregate sums it needs directly from the raw arrays.
- * It is O(n) per call; phylograph.js._evalBranch() achieves O(1) per branch by
+ * It is O(n) per call; tree-graph.js _evalBranch() achieves O(1) per branch by
  * reusing pre-built DFS sweeps — both must return identical d and score values.
  *
  * @param {Array<{r:number, t?:number}>} bSide   B-side (child) tips

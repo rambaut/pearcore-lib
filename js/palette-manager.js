@@ -74,7 +74,7 @@ const _CONTINUOUS_MODES = [
  *                                             Both are plain objects { name: string[] }.
  * @param {Function} [opts.showConfirm]      – (title, msg, opts) => Promise<boolean>
  * @param {Function} [opts.getUserPalettes]  – () => { categorical: {}, sequential: {} }
- * @returns {{ open, close, getUserCategorical, getUserSequential, getAllCategorical, getAllSequential }}
+ * @returns {{ open, close, getUserCategorical, getUserSequential }}
  */
 export function createPaletteManager({ onPalettesChange, showConfirm, getUserPalettes } = {}) {
 
@@ -997,17 +997,5 @@ export function createPaletteManager({ onPalettesChange, showConfirm, getUserPal
     close,
     getUserCategorical: () => ({ ..._userCat }),
     getUserSequential:  () => ({ ..._userSeq }),
-    getAllCategorical:   () => {
-      const r = {};
-      for (const k of Object.keys(CATEGORICAL_PALETTES)) r[k] = CATEGORICAL_PALETTES[k];
-      for (const k of Object.keys(_userCat)) r[k] = _userCat[k];
-      return r;
-    },
-    getAllSequential: () => {
-      const r = {};
-      for (const k of Object.keys(SEQUENTIAL_PALETTES)) r[k] = SEQUENTIAL_PALETTES[k];
-      for (const k of Object.keys(_userSeq)) r[k] = _userSeq[k];
-      return r;
-    },
   };
 }
